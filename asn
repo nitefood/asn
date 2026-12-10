@@ -12,7 +12,7 @@
 # │ (Launch the script without parameters or visit the project's homepage for usage info)│
 # ╰──────────────────────────────────────────────────────────────────────────────────────╯
 
-ASN_VERSION="0.83.0"
+ASN_VERSION="0.83.1"
 
 # ╭──────────────────╮
 # │ Helper functions │
@@ -4456,6 +4456,10 @@ if [ -t 0 ] || [ "$IS_HEADLESS" = true ] || [ -n "$PARALLEL_SEQ" ] || [ -n "$PAR
 		# fetch the actual target
 		GetFullParamsFromCurrentPosition "$@"
 	fi
+elif [ -n "$userinput" ]; then
+	# the target was already passed on the command line: don't consume stdin
+	# (e.g. when invoked inside a "while read" loop, stdin belongs to the loop)
+	:
 else
 	# script was invoked with input from stdin (e.g. "asn -s < iplist")
 	# read IP list from stdin and trim blanks and comments
