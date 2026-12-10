@@ -1614,6 +1614,9 @@ PrintReputationAndShodanData(){
 		[[ -n "$gn_json_is_knowngood" ]] && final_json_output+=",\"is_known_good\":$gn_json_is_knowngood"
 		[[ -n "$gn_json_is_knownbad" ]] && final_json_output+=",\"is_known_bad\":$gn_json_is_knownbad"
 		[[ -n "$gn_json_aka" ]] && final_json_output+=",\"known_as\":\"$gn_json_aka\""
+		[[ -n "$na_json_is_attacker" ]] && final_json_output+=",\"is_honeypot_attacker\":$na_json_is_attacker"
+		[[ -n "$na_json_attack_type" ]] && final_json_output+=",\"honeypot_attack_type\":\"$na_json_attack_type\""
+		[[ -n "$na_json_last_seen" ]] && final_json_output+=",\"honeypot_last_seen\":\"$na_json_last_seen\""
 		[[ -n "$json_iqs_threat_tags" ]] && final_json_output+="$json_iqs_threat_tags"
 		final_json_output+="},\"fingerprinting\":{"
 		[[ -n "$shodan_cpes_json_output" ]] && final_json_output+="\"cpes\":$shodan_cpes_json_output,"
@@ -2663,7 +2666,8 @@ IPGeoRepLookup(){
 			ip_type_json_output+=",\"org_type\":\"$orgtype\""
 		fi
 	fi
-	# Reputation lookup (stopforumspam.org), noise classification (greynoise.io) and threat analysis (ipqualityscore.com / ffraud.com)
+	# Reputation lookup (stopforumspam.org), noise classification (greynoise.io), threat analysis (ipqualityscore.com / ffraud.com)
+	# and honeypot attackers (netapi.com)
 	ip_rep_data="${green}✓ NONE${default}"
 	json_rep="none"
 	iqs_output=""
@@ -2801,6 +2805,23 @@ IPGeoRepLookup(){
 			# GreyNoise not listed, or tagged as "noisy" but not explicitly good or bad
 			[[ "$gn_noisy" = "true" ]] && ip_rep_data+=" ${yellowbg} SEEN SCANNING ${default}"
 		fi
+	fi
+	# NetAPI lookup (keyless): addresses that attacked NetAPI's honeypot sensors in the last 48 hours
+	netapi_data=$(docurl -m4 -s "https://netapi.com/api-json/?method=compromised-check&value=$1")
+	na_json_is_attacker=""
+	na_json_attack_type=""
+	na_json_last_seen=""
+	if [ "$(jq -r '.listed_now' <<<"$netapi_data" 2>/dev/null)" = "true" ]; then
+		na_json_is_attacker=true
+		# e.g. "brute force", "service exploit", "infection attempt"
+		na_json_attack_type=$(jq -r '.block_reason // empty' <<<"$netapi_data" | sed 's/^.*: //')
+		na_json_last_seen=$(jq -r '.last_seen // empty' <<<"$netapi_data")
+		if [ "$gn_json_is_knowngood" != true ]; then
+			# tag the IP with a bad REP if no earlier lookup had anything to say about it
+			[[ "$json_rep" = "none" ]] && ip_rep_data="${ip_rep_data/"${green}✓ NONE${default}"/"${red}❌ BAD${default}"}"
+			json_rep="bad"
+		fi
+		ip_rep_data+=" ${redbg} ATTACKER${na_json_attack_type:+ ($na_json_attack_type)} ${default}"
 	fi
 
 	StatusbarMessage

@@ -120,6 +120,7 @@ The script uses the following services for data retrieval:
 * [Cloudflare Radar](https://radar.cloudflare.com/)
 * [ISC DSHIELD](https://isc.sans.edu/)
 * [GreyNoise](https://greynoise.io)
+* [NetAPI](https://netapi.com/compromised-ips/)
 * [Shodan](https://www.shodan.io/)
 * [NIST National Vulnerability Database](https://nvd.nist.gov/)
 * [Ipapi.is](https://ipapi.is/)
@@ -762,7 +763,7 @@ IQS_CUSTOM_SETTINGS=""
 
 * Organization data is taken from pWhois
 * IP reputation data is taken from StopForumSpam, IpQualityScore and FFraud.
-  > Reputation is also enriched with IP *noise* classification (addresses that have been observed scanning the Internet, and very likely to appear in your logs), taken from [GreyNoise](https://greynoise.io). This will also help identify known-good IPs (e.g. Google networks, CDNs, etc.) from aggressive, known-malicious scanners.
+  > Reputation is also enriched with IP *noise* classification (addresses that have been observed scanning the Internet, and very likely to appear in your logs), taken from [GreyNoise](https://greynoise.io). This will also help identify known-good IPs (e.g. Google networks, CDNs, etc.) from aggressive, known-malicious scanners. Addresses that attacked [NetAPI](https://netapi.com/compromised-ips/)'s honeypot sensors in the last 48 hours are tagged as `ATTACKER`, with the kind of attack (e.g. `brute force`, `service exploit`).
 * IP fingerprinting data is retrieved from Shodan's [InternetDB API](https://internetdb.shodan.io/). Data includes open ports, [software/hardware information](https://en.wikipedia.org/wiki/Common_Platform_Enumeration) and [known vulnerabilities](https://en.wikipedia.org/wiki/Common_Vulnerabilities_and_Exposures) pertaining to the IP address.
 
 ##### *Geolocation*
