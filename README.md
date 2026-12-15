@@ -114,6 +114,7 @@ The script uses the following services for data retrieval:
 * [RIPEStat](https://stat.ripe.net/)
 * [RIPE IPmap](https://ipmap.ripe.net/)
 * [ip-api](https://ip-api.com/)
+* [IP2Location.io](https://www.ip2location.io/)
 * [StopForumSpam](https://www.stopforumspam.com/)
 * [IP Quality Score](https://www.ipqualityscore.com)
 * [ffraud.com](https://ffraud.com/)
@@ -238,7 +239,7 @@ To run the script without installing it locally, you have the following options:
 
 * **Docker** _(thanks [Gianni Stubbe](https://github.com/33Fraise33), [anarcat](https://github.com/anarcat), [Francesco Colista](https://github.com/fcolista), [arbal](https://github.com/arbal))_
 
-  _Note: the Docker image runs by default in server mode, if no parameters are given. This is equivalent to running the tool as `asn -l ::` (run server, bind to all interfaces - this is necessary to expose the server port to the host machine). You can run the server with different [options](#syntax) by explicitly passing `-l [options]`. It's also possible to pass an [IpQualityScore](#ip-reputation-api-token-ipqualityscore), [ipinfo.io](#geolocation-api-token-ipinfoio) and/or [Cloudflare](#bgp-hijack-and-route-leak-incidents-cloudflare-radar) API token (both client and server runs) by setting, respectively, the `IQS_TOKEN`, `IPINFO_TOKEN` and `CLOUDFLARE_TOKEN` environment variables (examples below) in the container._
+  _Note: the Docker image runs by default in server mode, if no parameters are given. This is equivalent to running the tool as `asn -l ::` (run server, bind to all interfaces - this is necessary to expose the server port to the host machine). You can run the server with different [options](#syntax) by explicitly passing `-l [options]`. It's also possible to pass an [IpQualityScore](#ip-reputation-api-token-ipqualityscore), [ipinfo.io](#geolocation-api-token-ipinfoio), [IP2Location.io](#geolocation-and-proxy-detection-api-ip2locationio) and/or [Cloudflare](#bgp-hijack-and-route-leak-incidents-cloudflare-radar) API token (both client and server runs) by setting, respectively, the `IQS_TOKEN`, `IPINFO_TOKEN`, `IP2LOCATIONIO_TOKEN` and `CLOUDFLARE_TOKEN` environment variables (examples below) in the container._
 
   Usage examples:
   - Start server: `docker run -it -p 49200:49200 nitefood/asn`
@@ -479,6 +480,41 @@ In order to do so, you can use the following command:
 `TOKEN="<your_token_here>"; mkdir "/etc/asn/" && echo "$TOKEN" > "/etc/asn/ipinfo_token" && chmod -R 700 "/etc/asn/" && chown -R nobody /etc/asn/`
 
 Either way, `asn` will pick up your token on the next run (no need to restart the service if running in server mode), and use it to query the ipinfo.io API.
+
+</p></details>
+
+### Geolocation and proxy detection API (IP2Location.io)
+
+<details><summary><b>IP2Location.io API details</b></summary><p>
+
+The script can optionally use the [IP2Location.io](https://www.ip2location.io/) API as an additional source of geolocation data and as a proxy detection source. It is **disabled by default**, and it does not replace any of the existing sources:
+
+* **Geolocation:** it is used as a fallback, when none of the other sources returned geolocation data for the address
+* **Proxy detection:** the `is_proxy` flag returned by the API adds the `Proxy host` tag to the address type line, in addition to the existing proxy detection. On the free plan the flag covers public and web proxies. VPN and datacenter detection require a paid plan
+
+The API works **without an API key** (1,000 lookups per day). A free API key, available after [signing up](https://www.ip2location.io/sign-up), raises this limit to **50,000** lookups per month. The key is sent in an `Authorization: Bearer` header, so it does not appear in URLs.
+
+The lookups are enabled either by setting `IP2LOCATIONIO_ENABLED=true` in the [preferences file](#preferences-file-homeasnrc) (keyless use), or by configuring an API key. In the latter case, the key should be written to one of the following files (parsed in that order):
+
+`$HOME/.asn/ip2locationio_token` or
+`/etc/asn/ip2locationio_token`
+
+The `/etc`-based file should be used when running asn in **server mode**. The `$HOME`-based file takes precedence if both files exist, and is ideal for **user mode** (that is, running `asn` interactively from the command line).
+
+In order to do so, you can use the following command:
+
+***User mode:***
+
+`TOKEN="<your_token_here>"; mkdir "$HOME/.asn/" && echo "$TOKEN" > "$HOME/.asn/ip2locationio_token" && chmod -R 600 "$HOME/.asn/*"`
+
+***Server mode:***
+
+`TOKEN="<your_token_here>"; mkdir "/etc/asn/" && echo "$TOKEN" > "/etc/asn/ip2locationio_token" && chmod -R 700 "/etc/asn/" && chown -R nobody /etc/asn/`
+
+Either way, `asn` will pick up your token on the next run (no need to restart the service if running in server mode), and use it to query the IP2Location.io API.
+
+> ***Note:***
+> *One request per target is performed. In [detailed mode](#detailed-mode--d--detailed_tracetrue), one request per trace hop is also performed. An invalid key, a reached usage limit or any other API error is ignored, and the lookup falls back to the other sources.*
 
 </p></details>
 
@@ -729,6 +765,7 @@ DEFAULT_SERVER_BINDADDR_v6="::1"
 DEFAULT_SERVER_BINDPORT="49200"
 IQS_ALWAYS_QUERY=false
 IQS_CUSTOM_SETTINGS=""
+IP2LOCATIONIO_ENABLED=false
 ```
 
 ##### *Detailed mode (`-d` | `DETAILED_TRACE=true`)*
@@ -771,11 +808,12 @@ The script will perform IP and trace hop geolocation with this logic:
 
 1. Using the [ipinfo.io](https://ipinfo.io/) service as a primary source of geolocation data. It offers extremely precise geolocation data based on a proprietary network of geographically distributed probes, and is extremely reliable
 2. Using the [ip-api](https://ip-api.com/) service as a fallback source of geolocation data
-3. Using the [Prefix Whois](https://pwhois.org/) service as a last-resort source of geolocation data
+3. Optionally, using the [IP2Location.io](https://www.ip2location.io/) API as an additional fallback source of geolocation data (see [API tokens](#geolocation-and-proxy-detection-api-ip2locationio))
+4. Using the [Prefix Whois](https://pwhois.org/) service as a last-resort source of geolocation data
 
 ##### *IP Classification*
 
-The script will use the ip-api, ipapi.is, ipinfo.io and PeeringDB services to classify target IPs and trace hops into these categories:
+The script will use the ip-api, ipapi.is, ipinfo.io, PeeringDB and (optionally) IP2Location.io services to classify target IPs and trace hops into these categories:
 
 * [Anycast](https://en.wikipedia.org/wiki/Anycast) IP
 * Mobile network
@@ -1016,6 +1054,7 @@ The tool can be instructed to output lookup results in JSON mode by using the `-
   "api_tokens": {
     "ipqualityscore": true,
     "ipinfo": true,
+    "ip2locationio": true,
     "cloudflare": true
   },
   "result_count": 1,
@@ -1093,6 +1132,7 @@ The tool can be instructed to output lookup results in JSON mode by using the `-
   "api_tokens": {
     "ipqualityscore": true,
     "ipinfo": true,
+    "ip2locationio": true,
     "cloudflare": true
   },
   "result_count": 1,
@@ -1257,6 +1297,7 @@ The tool can be instructed to output lookup results in JSON mode by using the `-
   "api_tokens": {
     "ipqualityscore": true,
     "ipinfo": true,
+    "ip2locationio": true,
     "cloudflare": true
   },
   "result_count": 1,

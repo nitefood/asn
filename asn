@@ -25,6 +25,7 @@ docurl(){
 		[ -n "$IPINFO_TOKEN" ] && sed_args+=("-e" "s/$IPINFO_TOKEN/######/g")
 		[ -n "$IQS_TOKEN" ] && sed_args+=("-e" "s/$IQS_TOKEN/######/g")
 		[ -n "$CLOUDFLARE_TOKEN" ] && sed_args+=("-e" "s/$CLOUDFLARE_TOKEN/######/g")
+		[ -n "$IP2LOCATIONIO_TOKEN" ] && sed_args+=("-e" "s/$IP2LOCATIONIO_TOKEN/######/g")
 		if [ "${#sed_args[@]}" -gt 0 ]; then
 			# mask API tokens in debug output to prevent accidental exposure
 			parm=$(sed "${sed_args[@]}" <<<"$@")
@@ -2208,6 +2209,7 @@ PrintJsonOutput(){
 	json_to_print+="\"api_tokens\":{"
 	json_to_print+="\"ipqualityscore\":$json_IQS_TOKEN,"
 	json_to_print+="\"ipinfo\":$json_IPINFO_TOKEN,"
+	json_to_print+="\"ip2locationio\":$json_IP2LOCATIONIO_TOKEN,"
 	json_to_print+="\"cloudflare\":$json_CLOUDFLARE_TOKEN"
 	json_to_print+="},"
 	json_to_print+="\"result_count\":$json_resultcount,"
@@ -2540,6 +2542,13 @@ IPGeoRepLookup(){
 	local ipapi_output
 	local ipapi_status
 	local ipapi_errmsg
+	local i2lio_output
+	local i2lio_valid
+	local i2lio_proxy
+	local i2lio_city
+	local i2lio_region
+	local i2lio_cc
+	local i2lio_countryname
 
 	StatusbarMessage "Collecting geolocation and classification data"
 
@@ -2557,6 +2566,24 @@ IPGeoRepLookup(){
 		IS_MOBILE=$(jq -r '.mobile' <<<"$ipapi_output")
 		IS_PROXY=$(jq -r '.proxy' <<<"$ipapi_output")
 		IS_HOSTING=$(jq -r '.hosting' <<<"$ipapi_output")
+	fi
+
+	# optional IP2Location.io lookup (fallback geolocation and proxy flag), enabled with IP2LOCATIONIO_ENABLED=true or by configuring an API token
+	i2lio_output=""
+	i2lio_valid=false
+	i2lio_proxy=""
+	if [ "$IP2LOCATIONIO_ENABLED" = true ] || [ -n "$IP2LOCATIONIO_TOKEN" ]; then
+		# the API works without a key (1,000 lookups per day), a token (sent as a bearer token) raises the limit to 50,000 lookups per month
+		if [ -n "$IP2LOCATIONIO_TOKEN" ]; then
+			i2lio_output=$(docurl -m4 -s -H "Authorization: Bearer ${IP2LOCATIONIO_TOKEN}" "https://api.ip2location.io/?ip=$1&format=json")
+		else
+			i2lio_output=$(docurl -m4 -s "https://api.ip2location.io/?ip=$1&format=json")
+		fi
+		# errors (invalid key, exhausted quota, etc.) come back as an "error" object without an "ip" field, and are ignored
+		if [ -n "$(jq -r '.ip // empty' <<<"$i2lio_output" 2>/dev/null)" ]; then
+			i2lio_valid=true
+			i2lio_proxy=$(jq -r '.is_proxy // empty' <<<"$i2lio_output")
+		fi
 	fi
 
 	# ipmap_location_data=$(jq 'select (.location != null) | .location' <<<"$ipmap_output")
@@ -2610,6 +2637,32 @@ IPGeoRepLookup(){
 		fi
 	fi
 
+	if [ -z "$ip_geo_data" ] && [ "$i2lio_valid" = true ]; then
+		# no geolocation data from the other sources for this address, fallback to IP2Location.io
+		i2lio_city=$(jq -r '.city_name // empty | select(. != "-")' <<<"$i2lio_output")
+		i2lio_region=$(jq -r '.region_name // empty | select(. != "-")' <<<"$i2lio_output")
+		i2lio_cc=$(jq -r '.country_code // empty | select(. != "-")' <<<"$i2lio_output")
+		i2lio_countryname=""
+		[[ -n "$i2lio_cc" ]] && i2lio_countryname=$(jq -r --arg cc "$i2lio_cc" '.[$cc] // empty' <<<"$COUNTRY_MAP_CACHE")
+		[[ -z "$i2lio_countryname" ]] && i2lio_countryname=$(jq -r '.country_name // empty | select(. != "-")' <<<"$i2lio_output")
+		# populate json output fields from IP2Location.io output
+		geo_city_json_output="$i2lio_city"
+		geo_region_json_output="$i2lio_region"
+		geo_country_json_output="$i2lio_countryname"
+		geo_cc_json_output="$i2lio_cc"
+		if [ -n "$i2lio_city" ] && [ -n "$i2lio_region" ] && [ -n "$i2lio_cc" ]; then
+			ip_geo_data="$i2lio_city, $i2lio_region ($i2lio_cc)"
+			ip_geo_countryname="$i2lio_countryname"
+			flag_icon_cc=$(tr '[:upper:]' '[:lower:]' <<<"$i2lio_cc")
+		elif [ -n "$i2lio_region" ] && [ -n "$i2lio_countryname" ]; then
+			ip_geo_data="$i2lio_region ($i2lio_countryname)"
+			ip_geo_countryname="$i2lio_countryname"
+		elif [ -n "$i2lio_countryname" ]; then
+			ip_geo_data="$i2lio_countryname"
+			ip_geo_countryname="$i2lio_countryname"
+		fi
+	fi
+
 	# IP type identification
 	ip_type_data=""
 	if [ "$IS_ANYCAST" = true ]; then
@@ -2624,7 +2677,7 @@ IPGeoRepLookup(){
 	else
 		ip_type_json_output+=",\"is_mobile\":false"
 	fi
-	if [ "$IS_PROXY" = true ]; then
+	if [ "$IS_PROXY" = true ] || [ "$i2lio_proxy" = true ]; then
 		ip_type_data+=" ${yellowbg} Proxy host ${default}"
 		ip_type_json_output+=",\"is_proxy\":true"
 	else
@@ -3122,6 +3175,7 @@ AsnServerListener(){
 	[[ "$json_IQS_TOKEN" = true ]] && API_TOKENS_STATUS="${green}✓ IQS${default}" || API_TOKENS_STATUS="${red}❌ IQS${default}"
 	[[ "$json_IPINFO_TOKEN" = true ]] && API_TOKENS_STATUS+=" • ${green}✓ IPINFO${default}" || API_TOKENS_STATUS+=" • ${red}❌ IPINFO${default}"
 	[[ "$json_CLOUDFLARE_TOKEN" = true ]] && API_TOKENS_STATUS+=" • ${green}✓ CLOUDFLARE${default}" || API_TOKENS_STATUS+=" • ${red}❌ CLOUDFLARE${default}"
+	[[ "$json_IP2LOCATIONIO_TOKEN" = true ]] && API_TOKENS_STATUS+=" • ${green}✓ IP2LOCATIONIO${default}" || API_TOKENS_STATUS+=" • ${red}❌ IP2LOCATIONIO${default}"
 	echo -e "\n- Server ext. IP  : ${blue}${local_wanip}${default}" \
 			"\n- Server Country  : ${blue}${server_country}${default}" \
 			"\n- Server ASN      : ${red}[AS${found_asn}]${default} ${green}$found_asname${default}" \
@@ -3435,6 +3489,7 @@ CheckPrerequisites() {
 	IQS_TOKEN=""		; json_IQS_TOKEN="false"
 	IPINFO_TOKEN=""		; json_IPINFO_TOKEN="false"
 	CLOUDFLARE_TOKEN=""	; json_CLOUDFLARE_TOKEN="false"
+	IP2LOCATIONIO_TOKEN=""	; json_IP2LOCATIONIO_TOKEN="false"
 
 	IFS=$'\n'
 	# Read tokens token from possible config files on disk
@@ -3460,6 +3515,14 @@ CheckPrerequisites() {
 		fi
 	done
 
+	for asn_config_file in $(tr ':' '\n' <<<"$IP2LOCATIONIO_TOKEN_FILES"); do
+		if [ -r "$asn_config_file" ]; then
+			IP2LOCATIONIO_TOKEN=$(tr -d ' \n\r\t' < "$asn_config_file")
+			json_IP2LOCATIONIO_TOKEN="true"
+			break
+		fi
+	done
+
 	if [ "$JSON_OUTPUT" = false ]; then
 		if 	[ -z "$IQS_TOKEN" ] || [ -z "$IPINFO_TOKEN" ] || [ -z "$CLOUDFLARE_TOKEN" ]; then
 			# warn the user about the absence of external API token(s)
@@ -3479,7 +3542,7 @@ CheckPrerequisites() {
 		fi
 		if [ "$ASN_DEBUG" = true ]; then
 			echo ""
-			for token in "IQS_TOKEN" "IPINFO_TOKEN" "CLOUDFLARE_TOKEN"; do
+			for token in "IQS_TOKEN" "IPINFO_TOKEN" "CLOUDFLARE_TOKEN" "IP2LOCATIONIO_TOKEN"; do
 				if [ -z "${!token}" ]; then
 					DebugPrint "${dim}${white}$token: ${red}❌ NOT FOUND${default}"
 				else
@@ -4176,11 +4239,13 @@ else
 fi
 
 # External API tokens for ipqualityscore.com (IP reputation & threat analysis lookup),
-# ipinfo.io (IP geolocation lookup) and Cloudflare Radar (BGP hijacks and route leaks historical data)
+# ipinfo.io (IP geolocation lookup), Cloudflare Radar (BGP hijacks and route leaks historical data)
+# and IP2Location.io (optional fallback IP geolocation and proxy detection)
 # Files will be parsed in the order they are declared (first path found takes precedence)
 IQS_TOKEN_FILES="$HOME/.asn/iqs_token:/etc/asn/iqs_token"
 IPINFO_TOKEN_FILES="$HOME/.asn/ipinfo_token:/etc/asn/ipinfo_token"
 CLOUDFLARE_TOKEN_FILES="$HOME/.asn/cloudflare_token:/etc/asn/cloudflare_token"
+IP2LOCATIONIO_TOKEN_FILES="$HOME/.asn/ip2locationio_token:/etc/asn/ip2locationio_token"
 
 # SIGINT trapping
 NO_ERROR_ON_INTERRUPT=false
@@ -4210,6 +4275,7 @@ DEFAULT_SERVER_BINDADDR_v4="127.0.0.1"
 DEFAULT_SERVER_BINDADDR_v6="::1"
 DEFAULT_SERVER_BINDPORT="49200"
 IQS_ALWAYS_QUERY=false
+IP2LOCATIONIO_ENABLED=false # IP2Location.io lookups also run (without this option) whenever an IP2Location.io API token is configured
 IQS_CUSTOM_SETTINGS="" # e.g. "strictness=1&allow_public_access_points=false" - see https://www.ipqualityscore.com/documentation/proxy-detection/overview -> "Note About Front End IP Lookups"
 declare -A PEERINGDB_CACHED_DATASETS
 declare -A PEERINGDB_CACHED_IXP_DATA

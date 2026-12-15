@@ -8,6 +8,7 @@ RUN mkdir -p /etc/asn && \
     printf '%s\n' '#!/usr/bin/env bash' \
     '[[ -n "$IQS_TOKEN" ]] 			&& echo "$IQS_TOKEN" > /etc/asn/iqs_token' \
 	'[[ -n "$IPINFO_TOKEN" ]] 		&& echo "$IPINFO_TOKEN" > /etc/asn/ipinfo_token' \
+	'[[ -n "$IP2LOCATIONIO_TOKEN" ]] 	&& echo "$IP2LOCATIONIO_TOKEN" > /etc/asn/ip2locationio_token' \
 	'[[ -n "$CLOUDFLARE_TOKEN" ]] 	&& echo "$CLOUDFLARE_TOKEN" > /etc/asn/cloudflare_token' \
     'exec "$@"' > /entrypoint.sh && \
     chmod +x /entrypoint.sh && \
